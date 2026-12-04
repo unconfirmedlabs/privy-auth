@@ -4,19 +4,10 @@ import { Effect, Option, Schema } from 'effect';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { suiWalletAccount } from './account.js';
-import { type PrivyFailure, privyFailure, Refused } from './failure.js';
+import { PrivyCallFailed, type PrivyFailure, privyFailure, Refused } from './failure.js';
 import type { OAuthProvider } from './oauth.js';
 
-/** A Privy call outside the sign-in steps failed: making the Sui wallet, a fresh identity token, or signing out. */
-export class PrivyCallFailed extends Schema.TaggedError<PrivyCallFailed>()('PrivyCallFailed', {
-  call: Schema.Literals(['createSuiWallet', 'identityToken', 'logout']),
-  /** What Privy rejected with (for `isSignedOutRefresh`, and logs; never shown). */
-  cause: Schema.Defect(),
-}) {
-  override get message() {
-    return `Privy’s ${this.call} failed`;
-  }
-}
+export { PrivyCallFailed };
 
 /**
  * Who Privy's hooks act for, as one state (`ready`, `authenticated` and `user` read together):

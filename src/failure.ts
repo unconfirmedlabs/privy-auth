@@ -77,10 +77,14 @@ export class Refused extends Schema.TaggedError<Refused>()('Refused', fields) {
 export const PrivyFailure = Schema.Union([WrongCode, CodeNotSent, TooManyTries, Cancelled, MethodDisabled, NotAllowed, Unreachable, Refused]);
 export type PrivyFailure = typeof PrivyFailure.Type;
 
-/** Privy's error code: its errors carry it as `privyErrorCode`; its `login` event's `onError` gets the code alone. */
-const decodeCode = Schema.decodeUnknownOption(Schema.Union([Schema.String, Schema.Struct({ privyErrorCode: Schema.String })]));
+/** Privy's error code: its React SDK carries it as `privyErrorCode`, its core SDK as `code`, and its `login` event's `onError` gets the code alone. */
+const decodeCode = Schema.decodeUnknownOption(
+  Schema.Union([Schema.String, Schema.Struct({ privyErrorCode: Schema.String }), Schema.Struct({ code: Schema.String })]),
+);
 const privyCode = (cause: unknown): string | undefined =>
-  Option.getOrUndefined(Option.map(decodeCode(cause), (code) => (typeof code === 'string' ? code : code.privyErrorCode)));
+  Option.getOrUndefined(
+    Option.map(decodeCode(cause), (decoded) => (typeof decoded === 'string' ? decoded : 'privyErrorCode' in decoded ? decoded.privyErrorCode : decoded.code)),
+  );
 
 const isTooManyRequests = Schema.is(Schema.Struct({ status: Schema.Literal(429) }));
 
@@ -113,6 +117,7 @@ const isSignedOut = Schema.is(
   Schema.Union([
     Schema.Struct({ status: Schema.Literals([401, 403]) }),
     Schema.Struct({ privyErrorCode: Schema.Literals(['missing_or_invalid_token', 'must_be_authenticated']) }),
+    Schema.Struct({ code: Schema.Literals(['missing_or_invalid_token', 'must_be_authenticated']) }),
   ]),
 );
 
@@ -123,3 +128,14 @@ const isSignedOut = Schema.is(
  * the sign-in may well still hold.
  */
 export const isSignedOutRefresh = (cause: unknown): boolean => isSignedOut(cause);
+
+/** A Privy call outside the sign-in steps failed. */
+export class PrivyCallFailed extends Schema.TaggedError<PrivyCallFailed>()('PrivyCallFailed', {
+  call: Schema.Literals(['restore', 'createSuiWallet', 'identityToken', 'accessToken', 'signRawHash', 'addSigners', 'removeSigners', 'logout']),
+  /** What Privy rejected with (for `isSignedOutRefresh`, and logs; never shown). */
+  cause: Schema.Defect(),
+}) {
+  override get message() {
+    return `Privy’s ${this.call} failed`;
+  }
+}

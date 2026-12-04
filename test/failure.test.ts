@@ -50,6 +50,12 @@ describe('privyFailure', () => {
     expect(tag({ privyErrorCode: 7 }, 'login')).toBe('Refused');
   });
 
+  test('js-sdk-core errors carry code instead of privyErrorCode', () => {
+    const coreError = Object.assign(new Error('bad code'), { code: 'invalid_credentials' });
+    expect(privyFailure(coreError, 'loginWithCode')).toMatchObject({ _tag: 'WrongCode', code: 'invalid_credentials' });
+    expect(privyFailure(Object.assign(new Error('slow down'), { code: 'too_many_requests' }), 'sendCode')).toMatchObject({ _tag: 'TooManyTries', code: 'too_many_requests' });
+  });
+
   test('every failure says what it is', () => {
     for (const code of ['oauth_user_denied', 'too_many_requests', 'disallowed_login_method', 'allowlist_rejected', 'client_request_timeout']) {
       const failure = privyFailure(code, 'login');
@@ -65,6 +71,8 @@ describe('isSignedOutRefresh', () => {
     expect(isSignedOutRefresh(Object.assign(new Error('x'), { status: 403 }))).toBe(true);
     expect(isSignedOutRefresh(privyError('missing_or_invalid_token'))).toBe(true);
     expect(isSignedOutRefresh(privyError('must_be_authenticated'))).toBe(true);
+    expect(isSignedOutRefresh(Object.assign(new Error('x'), { code: 'missing_or_invalid_token' }))).toBe(true);
+    expect(isSignedOutRefresh(Object.assign(new Error('x'), { code: 'must_be_authenticated' }))).toBe(true);
   });
 
   test('anything else is Privy unreachable', () => {

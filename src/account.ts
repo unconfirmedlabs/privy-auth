@@ -1,4 +1,3 @@
-import type { User } from '@privy-io/react-auth';
 import { Array as Arr, Option, Schema } from 'effect';
 
 /**
@@ -40,8 +39,12 @@ export const walletFields = (wallet: unknown): Option.Option<SuiWalletAccount> =
 export const suiWalletAccount = (linkedAccounts: ReadonlyArray<unknown>): Option.Option<SuiWalletAccount> =>
   Option.flatMap(findSuiWallet(linkedAccounts), walletFields);
 
-/** What `emailOf` reads of a Privy user. */
-export type UserEmails = Pick<User, 'email' | 'google' | 'apple'>;
+/** What `emailOf` reads of a Privy user (compatible with both `@privy-io/react-auth`'s `User` and `@misofm/privy-auth/client`'s `PrivyUser`). */
+export type UserEmails = {
+  readonly email?: { readonly address?: string | null | undefined } | null | undefined;
+  readonly google?: { readonly email?: string | null | undefined } | null | undefined;
+  readonly apple?: { readonly email?: string | null | undefined } | null | undefined;
+};
 
 /** The email Privy verified for `user`: its email login's, else its Google or Apple login's. */
 export const emailOf = (user: UserEmails): Option.Option<string> =>

@@ -12,6 +12,7 @@ export {
   isSignedOutRefresh,
   MethodDisabled,
   NotAllowed,
+  PrivyCallFailed,
   PrivyFailure,
   privyFailure,
   type PrivyStep,
