@@ -51,34 +51,18 @@
   },
   "peerDependencies": {
     "@privy-io/js-sdk-core": ">=0.80.0 <0.90.0",
-    "@privy-io/react-auth": "3.52.0",
-    "@ui-sdk/core": "0.1.0-beta.17",
-    "@ui-sdk/react": "0.1.0-beta.17",
     "@unconfirmed/effect-bcs": ">=0.1.1 <0.2",
     "@unconfirmed/effect-sui": ">=0.1.2 <0.2",
-    "effect": ">=4.2.0 <4.3",
-    "react": ">=19"
+    "effect": ">=4.2.0 <4.3"
   },
   "peerDependenciesMeta": {
     "@privy-io/js-sdk-core": {
-      "optional": true
-    },
-    "@privy-io/react-auth": {
-      "optional": true
-    },
-    "@ui-sdk/core": {
-      "optional": true
-    },
-    "@ui-sdk/react": {
       "optional": true
     },
     "@unconfirmed/effect-bcs": {
       "optional": true
     },
     "@unconfirmed/effect-sui": {
-      "optional": true
-    },
-    "react": {
       "optional": true
     }
   },
