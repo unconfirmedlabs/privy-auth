@@ -1,5 +1,5 @@
 /**
- * `@misofm/privy-auth/ui`: unstyled parts of a sign-in screen, on ui-sdk (`@ui-sdk/react`
+ * `@unconfirmed/privy-auth/ui`: unstyled parts of a sign-in screen, on ui-sdk (`@ui-sdk/react`
  * 0.1.0-beta.17, a peer). Each takes `className` (and `classNames` for its inner parts) and its
  * words as props, with defaults; each app lays them out in its own screen. `OAuthButton`, the
  * marks and `ConsentLine` import no ui-sdk.

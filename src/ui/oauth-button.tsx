@@ -1,18 +1,20 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 
-import type { OAuthProvider } from '../oauth.js';
 import { AppleMark, GoogleMark } from './marks.js';
+
+/** OAuth providers with built-in SVG marks in `@unconfirmed/privy-auth/ui`. */
+export type UiOAuthProvider = 'google' | 'apple';
 
 const PROVIDERS = {
   google: { name: 'Google', Mark: GoogleMark },
   apple: { name: 'Apple', Mark: AppleMark },
-} as const satisfies Record<OAuthProvider, unknown>;
+} as const satisfies Record<UiOAuthProvider, unknown>;
 
 /** What an `OAuthButton`'s function `className` is given: `disabled` includes `busy`. */
 export type OAuthButtonState = { readonly busy: boolean; readonly disabled: boolean };
 
 export interface OAuthButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'className' | 'children' | 'type'> {
-  readonly provider: OAuthProvider;
+  readonly provider: UiOAuthProvider;
   /** Leaving for the provider (or back from it): `spinner` shows, and the button takes no presses. */
   readonly busy?: boolean | undefined;
   /** "Continue with Google" / "Continue with Apple" by default (their branding's wording). */

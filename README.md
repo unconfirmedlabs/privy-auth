@@ -1,10 +1,10 @@
-# @misofm/privy-auth
+# @unconfirmed/privy-auth
 
-Privy sign-in shared by every Miso product: the account's Privy embedded Sui wallet, identity
-tokens, how to read Privy's failures, Privy's config, identity tokens verified on a server, and
-the sign-in screen's flow (Privy's hooks as Effects, the screen's state machine, unstyled parts).
-Each app keeps its own screen layout, look, flows around sign-in, errors and copy. This package
-holds only what every app does the same way.
+Pure-Effect (`effect@4.2.x`) Privy authentication and embedded wallets (Sui & EVM): zero-React
+browser client (`@unconfirmed/privy-auth/client` over `@privy-io/js-sdk-core`), Sui `Signer`
+(`@unconfirmed/privy-auth/signer`), WebCrypto ES256 server token verification (`verifyAccessToken`,
+`verifyIdentity`, `verifyIdentityToken` in `@unconfirmed/privy-auth/server`), and optional React/UI
+helpers (`@unconfirmed/privy-auth/react`, `@unconfirmed/privy-auth/ui`).
 
 MIT licensed (`LICENSE`).
 

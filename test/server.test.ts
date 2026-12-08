@@ -2,7 +2,17 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { Clock, Effect, Fiber, Layer, Option } from 'effect';
 import { TestClock } from 'effect/testing';
 
-import { type Fetch, InvalidIdentityToken, PrivyKeys, PrivyKeysUnavailable, verifyIdentityToken, withWallTime } from '../src/server.js';
+import {
+  type Fetch,
+  InvalidAccessToken,
+  InvalidIdentityToken,
+  PrivyKeys,
+  PrivyKeysUnavailable,
+  verifyAccessToken,
+  verifyIdentity,
+  verifyIdentityToken,
+  withWallTime,
+} from '../src/server.js';
 
 const APP_ID = 'app-under-test';
 const NOW = 1_800_000_000_000;
@@ -374,5 +384,68 @@ describe('withWallTime', () => {
       verifyIdentityToken(await token(), { appId: APP_ID }).pipe(Effect.provideService(PrivyKeys, PrivyKeys.fromKey(privy.publicKey)), withWallTime(() => NOW + 7_200_000), Effect.flip),
     );
     expect(late).toMatchObject({ reason: 'Expired' });
+  });
+});
+
+describe('verifyAccessToken and verifyIdentity (multi-chain)', () => {
+  const accessToken = async (claims: Record<string, unknown> = {}, header: Record<string, unknown> = {}, key = privy.privateKey) => {
+    const head = b64url(JSON.stringify({ alg: 'ES256', typ: 'JWT', kid: 'k1', ...header }));
+    const body = b64url(JSON.stringify({ iss: 'privy.io', aud: APP_ID, sub: 'did:privy:abc', sid: 'sess-1', exp: NOW / 1000 + 3600, ...claims }));
+    const signature = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(`${head}.${body}`)));
+    return `${head}.${body}.${b64url(signature)}`;
+  };
+
+  test('verifyAccessToken accepts genuine Privy ES256 access tokens and rejects invalid ones', async () => {
+    const ok = await run(verifyAccessToken(await accessToken(), { appId: APP_ID }));
+    expect(ok).toMatchObject({
+      _tag: 'Success',
+      success: { userId: 'did:privy:abc', sessionId: 'sess-1', expiresAt: NOW + 3_600_000 },
+    });
+
+    const wrongAud = await run(verifyAccessToken(await accessToken({ aud: 'other-app' }), { appId: APP_ID }));
+    expect(wrongAud._tag === 'Failure' && wrongAud.failure instanceof InvalidAccessToken && wrongAud.failure.reason).toBe('WrongAudience');
+
+    const badSig = await run(verifyAccessToken(await accessToken({}, {}, other.privateKey), { appId: APP_ID }));
+    expect(badSig._tag === 'Failure' && badSig.failure instanceof InvalidAccessToken && badSig.failure.reason).toBe('BadSignature');
+
+    const expired = await run(verifyAccessToken(await accessToken({ exp: NOW / 1000 - 31 }), { appId: APP_ID }));
+    expect(expired._tag === 'Failure' && expired.failure instanceof InvalidAccessToken && expired.failure.reason).toBe('Expired');
+  });
+
+  test('verifyIdentity extracts both Sui and EVM embedded wallets (and succeeds for EVM-only users)', async () => {
+    const evmAddr = '0xD16B2E0DD0AA7B2E2F4E3AB7EF9F311CC8BE22D1';
+    const evmWallet = { type: 'wallet', chain_type: 'ethereum', address: evmAddr, wallet_client_type: 'privy' };
+    const both = await run(
+      verifyIdentity(
+        await token({
+          linked_accounts: JSON.stringify([{ type: 'discord_oauth', email: 'trader@kami.trade' }, wallet, evmWallet]),
+        }),
+        { appId: APP_ID },
+      ),
+    );
+    expect(both).toMatchObject({
+      _tag: 'Success',
+      success: {
+        userId: 'did:privy:abc',
+        suiAddress: Option.some(address),
+        evmAddress: Option.some(evmAddr.toLowerCase() as `0x${string}`),
+        email: Option.some('trader@kami.trade'),
+        expiresAt: NOW + 3_600_000,
+      },
+    });
+
+    const evmOnly = await run(
+      verifyIdentity(await token({ linked_accounts: JSON.stringify([evmWallet]) }), { appId: APP_ID }),
+    );
+    expect(evmOnly).toMatchObject({
+      _tag: 'Success',
+      success: {
+        userId: 'did:privy:abc',
+        suiAddress: Option.none(),
+        evmAddress: Option.some(evmAddr.toLowerCase() as `0x${string}`),
+        email: Option.none(),
+        expiresAt: NOW + 3_600_000,
+      },
+    });
   });
 });

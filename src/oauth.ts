@@ -21,5 +21,5 @@ export const oauthReturnPending = (url: string | URL): boolean => {
   }
 };
 
-/** The OAuth providers Miso's apps sign in with: Google and Apple. */
-export type OAuthProvider = 'google' | 'apple';
+/** OAuth providers supported by Privy sign-in flows. */
+export type OAuthProvider = 'google' | 'apple' | 'twitter' | 'discord';

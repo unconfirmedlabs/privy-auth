@@ -131,7 +131,19 @@ export const isSignedOutRefresh = (cause: unknown): boolean => isSignedOut(cause
 
 /** A Privy call outside the sign-in steps failed. */
 export class PrivyCallFailed extends Schema.TaggedError<PrivyCallFailed>()('PrivyCallFailed', {
-  call: Schema.Literals(['restore', 'createSuiWallet', 'identityToken', 'accessToken', 'signRawHash', 'addSigners', 'removeSigners', 'logout']),
+  call: Schema.Literals([
+    'restore',
+    'createSuiWallet',
+    'createEvmWallet',
+    'identityToken',
+    'accessToken',
+    'signRawHash',
+    'signEvmMessage',
+    'signEvmTypedData',
+    'addSigners',
+    'removeSigners',
+    'logout',
+  ]),
   /** What Privy rejected with (for `isSignedOutRefresh`, and logs; never shown). */
   cause: Schema.Defect(),
 }) {

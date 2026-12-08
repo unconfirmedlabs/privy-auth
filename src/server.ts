@@ -1,26 +1,25 @@
 /**
- * `@misofm/privy-auth/server`: Privy identity tokens verified on a server, as Effects, with
- * WebCrypto and `fetch` only (Cloudflare Workers, Bun, Node 20+, browsers). No
+ * `@unconfirmed/privy-auth/server`: Privy identity and access tokens verified on a server, as
+ * Effects, with WebCrypto and `fetch` only (Cloudflare Workers, Bun, Node 20+, browsers). No
  * `@unconfirmed/effect-sui`, no Privy SDK, no `effect/http`.
  *
  * A token is accepted when it is a compact JWS signed ES256 by Privy (`PrivyKeys`: the app's
  * verification key, or a key from its JWKS named by `kid`), issued by `privy.io` for `appId` (its
- * `aud`), not past `exp` (30 s of clock skew allowed), with a `sub` (Privy's user ID), and its
- * `linked_accounts` naming the account's Privy embedded Sui wallet (at a Sui address).
+ * `aud`), not past `exp` (30 s of clock skew allowed), with a `sub` (Privy's user ID).
  */
 import { Array as Arr, Clock, Context, Effect, Exit, Layer, Option, Ref, Schedule, Schema, Semaphore } from 'effect';
 
-import { normalizeSuiAddress } from './address.js';
+import { normalizeEvmAddress, normalizeSuiAddress } from './address.js';
 import { jwtPart, LinkedAccountsJson } from './token.js';
 
-/** Who a verified identity token signs in. */
+/** Who a verified identity token signs in (Sui wallet required; see `verifyIdentity` for multi-chain). */
 export type VerifiedIdentity = {
   /** Privy's user ID (`did:privy:…`), the token's `sub`. */
   readonly userId: string;
   /** The account's Privy embedded Sui wallet, normalized (`0x`, 64 lowercase hex digits). */
   readonly address: string;
   /**
-   * The email Privy verified: the email login's, else the Google or Apple login's. Not who the
+   * The email Privy verified: the email login's, else the Google, Apple, or Discord login's. Not who the
    * account is: two accounts can carry one address (an emailed code's, and Google's). Key an
    * account by `userId` or `address`.
    */
@@ -28,6 +27,50 @@ export type VerifiedIdentity = {
   /** When the token ends (`exp`), ms since the epoch. */
   readonly expiresAt: number;
 };
+
+/** Who a verified multi-chain identity token signs in (Sui and/or EVM optional). */
+export type VerifiedPrivyIdentity = {
+  /** Privy's user ID (`did:privy:…`), the token's `sub`. */
+  readonly userId: string;
+  /** The account's Privy embedded Sui wallet, normalized (`0x`, 64 lowercase hex digits), if present. */
+  readonly suiAddress: Option.Option<string>;
+  /** The account's Privy embedded EVM wallet, normalized (`0x`, 40 lowercase hex digits), if present. */
+  readonly evmAddress: Option.Option<`0x${string}`>;
+  /** The verified email, if present. */
+  readonly email: Option.Option<string>;
+  /** When the token ends (`exp`), ms since the epoch. */
+  readonly expiresAt: number;
+};
+
+/** Claims of a verified Privy access token (`Bearer` token issued by Privy's Auth API). */
+export type VerifiedAccessToken = {
+  /** Privy's user ID (`did:privy:…`), the token's `sub`. */
+  readonly userId: string;
+  /** Privy's session ID, the token's `sid`. */
+  readonly sessionId: string;
+  /** When the token ends (`exp`), ms since the epoch. */
+  readonly expiresAt: number;
+};
+
+/** Why an access token isn't valid. */
+export const AccessTokenProblem = Schema.Literals([
+  'Malformed',
+  'WrongIssuer',
+  'WrongAudience',
+  'Expired',
+  'UnknownKey',
+  'BadSignature',
+]);
+export type AccessTokenProblem = typeof AccessTokenProblem.Type;
+
+/** The access token is not valid for this app. */
+export class InvalidAccessToken extends Schema.TaggedError<InvalidAccessToken>()('InvalidAccessToken', {
+  reason: AccessTokenProblem,
+}) {
+  override get message() {
+    return `Not a Privy access token for this app: ${this.reason}`;
+  }
+}
 
 /** Why a token isn't a sign-in. */
 export const IdentityTokenProblem = Schema.Literals([
@@ -139,7 +182,7 @@ export class PrivyKeys extends Context.Service<
     /** The key a token's `kid` names (`None` when there is no such key). Fails with: `PrivyKeysUnavailable`. */
     readonly get: (kid: Option.Option<string>) => Effect.Effect<Option.Option<CryptoKey>, PrivyKeysUnavailable>;
   }
->()('@misofm/privy-auth/server/PrivyKeys') {
+>()('@unconfirmed/privy-auth/server/PrivyKeys') {
   /**
    * The app's keys from its JWKS (`https://auth.privy.io/api/v1/apps/<appId>/jwks.json`, through
    * `options.fetch`, the global `fetch` by default), as the service itself: fetched on first use,
@@ -230,8 +273,16 @@ const Claims = Schema.Struct({
   exp: Schema.Finite,
   linked_accounts: Schema.optional(LinkedAccountsJson),
 });
+const AccessClaims = Schema.Struct({
+  iss: Schema.String,
+  aud: Schema.String,
+  sub: Schema.NonEmptyString,
+  sid: Schema.optional(Schema.String),
+  exp: Schema.Finite,
+});
 const decodeHeader = Schema.decodeUnknownEffect(jwtPart(Header));
 const decodeClaims = Schema.decodeUnknownEffect(jwtPart(Claims));
+const decodeAccessClaims = Schema.decodeUnknownEffect(jwtPart(AccessClaims));
 const decodeSignature = Schema.decodeUnknownEffect(Schema.Uint8ArrayFromBase64Url);
 
 /** A linked account in a token that is a Privy embedded Sui wallet (`wallet_client_type` absent, null or Privy's), its address one (hex, 32 bytes at most). */
@@ -241,56 +292,113 @@ const TokenSuiWallet = Schema.Struct({
   address: Schema.String.check(Schema.isPattern(/^(0x)?[0-9a-fA-F]{1,64}$/)),
   wallet_client_type: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isStartingWith('privy')))),
 });
+/** A linked account in a token that is a Privy embedded EVM wallet (`wallet_client_type` absent, null or Privy's), its address 20-byte `0x` hex. */
+const TokenEvmWallet = Schema.Struct({
+  type: Schema.Literal('wallet'),
+  chain_type: Schema.Literal('ethereum'),
+  address: Schema.String.check(Schema.isPattern(/^0x[0-9a-fA-F]{40}$/)),
+  wallet_client_type: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isStartingWith('privy')))),
+});
 const VerifiedEmail = Schema.String.check(Schema.isIncluding('@'));
 const EmailLogin = Schema.Struct({ type: Schema.Literal('email'), address: VerifiedEmail });
-const OAuthLogin = Schema.Struct({ type: Schema.Literals(['google_oauth', 'apple_oauth']), email: VerifiedEmail });
+const OAuthLogin = Schema.Struct({ type: Schema.Literals(['google_oauth', 'apple_oauth', 'discord_oauth']), email: VerifiedEmail });
 
 const firstDecoded = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) => {
   const decode = Schema.decodeUnknownOption(schema);
   return (accounts: ReadonlyArray<unknown>): Option.Option<S['Type']> => Arr.findFirst(accounts, (account) => decode(account));
 };
 const suiWalletOf = firstDecoded(TokenSuiWallet);
+const evmWalletOf = firstDecoded(TokenEvmWallet);
 const emailLoginOf = firstDecoded(EmailLogin);
 const oauthLoginOf = firstDecoded(OAuthLogin);
 
 const invalid = (reason: IdentityTokenProblem) => new InvalidIdentityToken({ reason });
-const malformed = () => invalid('Malformed');
+const invalidAccess = (reason: AccessTokenProblem) => new InvalidAccessToken({ reason });
+
+/** Shared ES256 JWS parser + signature + `iss`/`aud`/`exp` checker used by identity and access token verifiers. */
+const verifyPrivyJwt = <A extends { readonly iss: string; readonly aud: string; readonly sub: string; readonly exp: number }, E>(
+  token: string,
+  appId: string,
+  decodeBody: (part: string) => Effect.Effect<A, unknown>,
+  onProblem: (reason: AccessTokenProblem) => E,
+): Effect.Effect<A, E | PrivyKeysUnavailable, PrivyKeys> =>
+  Effect.gen(function* () {
+    const [headerPart, payloadPart, signaturePart, ...rest] = token.split('.');
+    if (headerPart === undefined || payloadPart === undefined || signaturePart === undefined || rest.length > 0) {
+      return yield* Effect.fail(onProblem('Malformed'));
+    }
+    const header = yield* decodeHeader(headerPart).pipe(Effect.mapError(() => onProblem('Malformed')));
+    const claims = yield* decodeBody(payloadPart).pipe(Effect.mapError(() => onProblem('Malformed')));
+    if (claims.iss !== PRIVY_ISSUER) return yield* Effect.fail(onProblem('WrongIssuer'));
+    if (claims.aud !== appId) return yield* Effect.fail(onProblem('WrongAudience'));
+    const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+    if (claims.exp + SKEW_SECONDS <= nowSeconds) return yield* Effect.fail(onProblem('Expired'));
+
+    const key = yield* (yield* PrivyKeys).get(Option.fromUndefinedOr(header.kid));
+    if (Option.isNone(key)) return yield* Effect.fail(onProblem('UnknownKey'));
+    const signature = yield* decodeSignature(signaturePart).pipe(Effect.mapError(() => onProblem('Malformed')));
+    const genuine = yield* Effect.tryPromise({
+      try: () =>
+        crypto.subtle.verify(
+          { name: 'ECDSA', hash: 'SHA-256' },
+          key.value,
+          signature as Uint8Array<ArrayBuffer>,
+          new TextEncoder().encode(`${headerPart}.${payloadPart}`),
+        ),
+      catch: () => onProblem('BadSignature'),
+    });
+    if (!genuine) return yield* Effect.fail(onProblem('BadSignature'));
+    return claims;
+  });
 
 /**
- * Verifies a Privy identity token for `appId` and answers who it signs in, the clock read from
- * `Clock`. Fails with: `InvalidIdentityToken` (its `reason`) when the token isn't a sign-in;
- * `PrivyKeysUnavailable` when Privy's keys couldn't be read (try again; not the token's fault).
+ * Verifies a Privy access token (`Bearer` token) for `appId` with WebCrypto ES256 and `Clock`.
+ * Fails with `InvalidAccessToken` when invalid, or `PrivyKeysUnavailable` when JWKS cannot be read.
+ */
+export const verifyAccessToken = Effect.fn('verifyAccessToken')(function* (
+  token: string,
+  options: { readonly appId: string },
+): Effect.fn.Return<VerifiedAccessToken, InvalidAccessToken | PrivyKeysUnavailable, PrivyKeys> {
+  const claims = yield* verifyPrivyJwt(token, options.appId, decodeAccessClaims, invalidAccess);
+  return {
+    userId: claims.sub,
+    sessionId: claims.sid ?? '',
+    expiresAt: claims.exp * 1000,
+  };
+});
+
+/**
+ * Verifies a Privy identity token for `appId` without requiring a Sui wallet, returning both the
+ * normalized embedded Sui address and embedded EVM address as `Option`s.
+ */
+export const verifyIdentity = Effect.fn('verifyIdentity')(function* (
+  token: string,
+  options: { readonly appId: string },
+): Effect.fn.Return<VerifiedPrivyIdentity, InvalidIdentityToken | PrivyKeysUnavailable, PrivyKeys> {
+  const claims = yield* verifyPrivyJwt(token, options.appId, decodeClaims, invalid);
+  const accounts = claims.linked_accounts ?? [];
+  const suiAddress = Option.map(suiWalletOf(accounts), (w) => normalizeSuiAddress(w.address));
+  const evmAddress = Option.map(evmWalletOf(accounts), (w) => normalizeEvmAddress(w.address));
+  const email = Option.orElse(
+    Option.map(emailLoginOf(accounts), (login) => login.address),
+    () => Option.map(oauthLoginOf(accounts), (login) => login.email),
+  );
+  return { userId: claims.sub, suiAddress, evmAddress, email, expiresAt: claims.exp * 1000 };
+});
+
+/**
+ * Verifies a Privy identity token for `appId` and answers who it signs in (requiring a Privy
+ * embedded Sui wallet), the clock read from `Clock`. Fails with: `InvalidIdentityToken` (its
+ * `reason`) when the token isn't a sign-in; `PrivyKeysUnavailable` when Privy's keys couldn't be
+ * read (try again; not the token's fault).
  */
 export const verifyIdentityToken = Effect.fn('verifyIdentityToken')(function* (
   token: string,
   options: { readonly appId: string },
 ): Effect.fn.Return<VerifiedIdentity, InvalidIdentityToken | PrivyKeysUnavailable, PrivyKeys> {
-  const [headerPart, payloadPart, signaturePart, ...rest] = token.split('.');
-  if (headerPart === undefined || payloadPart === undefined || signaturePart === undefined || rest.length > 0) return yield* malformed();
-  const header = yield* decodeHeader(headerPart).pipe(Effect.mapError(malformed));
-  const claims = yield* decodeClaims(payloadPart).pipe(Effect.mapError(malformed));
-  if (claims.iss !== PRIVY_ISSUER) return yield* invalid('WrongIssuer');
-  if (claims.aud !== options.appId) return yield* invalid('WrongAudience');
-  const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
-  if (claims.exp + SKEW_SECONDS <= nowSeconds) return yield* invalid('Expired');
-
-  const key = yield* (yield* PrivyKeys).get(Option.fromUndefinedOr(header.kid));
-  if (Option.isNone(key)) return yield* invalid('UnknownKey');
-  const signature = yield* decodeSignature(signaturePart).pipe(Effect.mapError(malformed));
-  const genuine = yield* Effect.tryPromise({
-    try: () => crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key.value, signature as Uint8Array<ArrayBuffer>, new TextEncoder().encode(`${headerPart}.${payloadPart}`)),
-    catch: () => invalid('BadSignature'),
-  });
-  if (!genuine) return yield* invalid('BadSignature');
-
-  const accounts = claims.linked_accounts ?? [];
-  const wallet = suiWalletOf(accounts);
-  if (Option.isNone(wallet)) return yield* invalid('NoSuiWallet');
-  const email = Option.orElse(
-    Option.map(emailLoginOf(accounts), (login) => login.address),
-    () => Option.map(oauthLoginOf(accounts), (login) => login.email),
-  );
-  return { userId: claims.sub, address: normalizeSuiAddress(wallet.value.address), email, expiresAt: claims.exp * 1000 };
+  const identity = yield* verifyIdentity(token, options);
+  if (Option.isNone(identity.suiAddress)) return yield* invalid('NoSuiWallet');
+  return { userId: identity.userId, address: identity.suiAddress.value, email: identity.email, expiresAt: identity.expiresAt };
 });
 
 /**

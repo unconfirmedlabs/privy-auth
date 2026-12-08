@@ -1,11 +1,11 @@
 {
-  "name": "@misofm/privy-auth",
-  "version": "0.4.0",
-  "description": "Privy sign-in shared by Miso's apps, in Effect: the embedded Sui wallet, Privy's failures, its config, identity tokens verified on the server, and the sign-in screen's hooks and parts.",
+  "name": "@unconfirmed/privy-auth",
+  "version": "0.5.0",
+  "description": "Pure-Effect Privy authentication and embedded wallets (Sui & EVM): zero-React browser client, Sui & EVM signing, WebCrypto ES256 server token verification, and optional React/UI helpers.",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/misofm/privy-auth.git"
+    "url": "git+https://github.com/unconfirmedlabs/privy-auth.git"
   },
   "publishConfig": {
     "access": "public"
@@ -45,17 +45,17 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "bun test --coverage",
-    "pack": "bun run build && mkdir -p dist-pack && bun pm pack --filename dist-pack/misofm-privy-auth.tgz",
+    "pack": "bun run build && mkdir -p dist-pack && bun pm pack --filename dist-pack/unconfirmed-privy-auth.tgz",
     "prepublishOnly": "bun run typecheck && bun run test && bun run build"
   },
   "peerDependencies": {
-    "@privy-io/js-sdk-core": "0.80.0",
+    "@privy-io/js-sdk-core": ">=0.80.0 <0.90.0",
     "@privy-io/react-auth": "3.52.0",
     "@ui-sdk/core": "0.1.0-beta.17",
     "@ui-sdk/react": "0.1.0-beta.17",
     "@unconfirmed/effect-bcs": ">=0.1.1 <0.2",
     "@unconfirmed/effect-sui": ">=0.1.2 <0.2",
-    "effect": ">=4.1.6 <4.3",
+    "effect": ">=4.2.0 <4.3",
     "react": ">=19"
   },
   "peerDependenciesMeta": {
@@ -83,7 +83,7 @@
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "21.0.4",
-    "@privy-io/js-sdk-core": "0.80.0",
+    "@privy-io/js-sdk-core": "0.82.0",
     "@privy-io/react-auth": "3.52.0",
     "@testing-library/react": "16.3.3",
     "@types/bun": "1.3.4",
@@ -93,7 +93,7 @@
     "@ui-sdk/react": "0.1.0-beta.17",
     "@unconfirmed/effect-bcs": "0.1.1",
     "@unconfirmed/effect-sui": "0.1.2",
-    "effect": "4.1.6",
+    "effect": "4.2.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "typescript": "6.0.3"

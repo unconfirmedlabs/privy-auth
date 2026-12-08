@@ -1,6 +1,6 @@
 import { Array as Arr, Option, Schema } from 'effect';
 
-import { normalizeSuiAddress } from './address.js';
+import { normalizeEvmAddress, normalizeSuiAddress } from './address.js';
 
 /** An identity token's `linked_accounts`: a JSON string of an array in Privy's tokens. */
 export const LinkedAccountsJson = Schema.fromJsonString(Schema.Array(Schema.Unknown));
@@ -22,6 +22,8 @@ export const jwtEnd = (jwt: string): Option.Option<number> => Option.map(endOf(j
 const linkedOf = claims(Schema.Struct({ linked_accounts: LinkedAccountsJson }));
 const TokenSuiWallet = Schema.Struct({ chain_type: Schema.Literal('sui'), address: Schema.String });
 const decodeTokenSuiWallet = Schema.decodeUnknownOption(TokenSuiWallet);
+const TokenEvmWallet = Schema.Struct({ chain_type: Schema.Literal('ethereum'), address: Schema.String });
+const decodeTokenEvmWallet = Schema.decodeUnknownOption(TokenEvmWallet);
 
 /**
  * Whether Privy's identity token names the Sui wallet at `address` among its `linked_accounts`
@@ -34,5 +36,18 @@ export const namesWallet = (identityToken: string, address: string): boolean => 
     onNone: () => false,
     onSome: ({ linked_accounts }) =>
       Arr.some(linked_accounts, (account) => Option.exists(decodeTokenSuiWallet(account), (wallet) => normalizeSuiAddress(wallet.address) === wanted)),
+  });
+};
+
+/**
+ * Whether Privy's identity token names the EVM wallet at `address` among its `linked_accounts`
+ * (compared lowercase). Unverified.
+ */
+export const namesEvmWallet = (identityToken: string, address: string): boolean => {
+  const wanted = normalizeEvmAddress(address);
+  return Option.match(linkedOf(identityToken), {
+    onNone: () => false,
+    onSome: ({ linked_accounts }) =>
+      Arr.some(linked_accounts, (account) => Option.exists(decodeTokenEvmWallet(account), (wallet) => normalizeEvmAddress(wallet.address) === wanted)),
   });
 };

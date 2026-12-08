@@ -1,5 +1,5 @@
 /**
- * `@misofm/privy-auth/signer`: the account's Privy embedded Sui wallet as an
+ * `@unconfirmed/privy-auth/signer`: the account's Privy embedded Sui wallet as an
  * `@unconfirmed/effect-sui` `Signer`. Its own entry because it loads `@unconfirmed/effect-sui` and
  * `@unconfirmed/effect-bcs` (BLAKE2b, BCS, base58): an app imports it lazily, when the wallet
  * first signs or its key is first checked.

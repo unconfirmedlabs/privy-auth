@@ -10,12 +10,15 @@ import {
   type RawPrivyUser,
   toPrivyUser,
 } from '../src/client.js';
-import { emailOf, suiWalletAccount } from '../src/index.js';
+import { emailOf, evmWalletAccount, normalizeEip712TypedData, suiWalletAccount } from '../src/index.js';
 
 const SUI_ADDRESS = '0x00000000000000000000000000000000000000000000000000000000000000ab';
 const SUI_SHORT = '0xab';
 const SUI_PUBLIC_KEY = '0x' + '11'.repeat(32);
 const WALLET_ID = 'wallet_sui_1';
+const EVM_ADDRESS = '0xd16b2e0dd0aa7b2e2f4e3ab7ef9f311cc8be22d1';
+const EVM_WALLET_ID = 'wallet_evm_1';
+const EVM_SIGNATURE = `0x${'cc'.repeat(65)}` as const;
 
 const rawUserWithoutWallet: RawPrivyUser = {
   id: 'did:privy:user-1',
@@ -62,8 +65,11 @@ type FakeSdkState = {
   logoutError?: unknown;
   iframeUrl: string;
   iframeMessages: unknown[];
-  messagePoster?: { postMessage(message: unknown, targetOrigin: string): void; reload(): void };
+  messagePoster?: { postMessage(message: unknown, targetOrigin: string, transfer?: Transferable): void; reload(): void };
   signWithUserSignerCalls: Array<{ message: string }>;
+  evmProviderRequests: Array<{ readonly method: string; readonly params?: ReadonlyArray<unknown> }>;
+  evmProviderResult?: unknown;
+  evmProviderError?: unknown;
 };
 
 const makeFakeSdk = (overrides: Partial<FakeSdkState> = {}) => {
@@ -81,6 +87,8 @@ const makeFakeSdk = (overrides: Partial<FakeSdkState> = {}) => {
     iframeUrl: 'https://auth.privy.io/apps/test-app/embedded-wallets',
     iframeMessages: [],
     signWithUserSignerCalls: [],
+    evmProviderRequests: [],
+    evmProviderResult: EVM_SIGNATURE,
     ...overrides,
   };
 
@@ -142,6 +150,13 @@ const makeFakeSdk = (overrides: Partial<FakeSdkState> = {}) => {
         state.signWithUserSignerCalls.push(opts);
         return { signature: 'user-signer-sig' };
       },
+      getProvider: async () => ({
+        request: async (args) => {
+          state.evmProviderRequests.push(args);
+          if (state.evmProviderError !== undefined) throw state.evmProviderError;
+          return state.evmProviderResult;
+        },
+      }),
     },
   };
 
@@ -150,7 +165,7 @@ const makeFakeSdk = (overrides: Partial<FakeSdkState> = {}) => {
 
 const makeFakeWalletApi = () => {
   const calls = {
-    create: [] as Array<{ chain_type: 'sui' }>,
+    create: [] as Array<{ chain_type: 'sui' | 'ethereum' }>,
     rawSign: [] as Array<{ wallet_id: string; hash: `0x${string}` }>,
     getWallet: [] as Array<{ wallet_id: string }>,
     updateWallet: [] as Array<{ wallet_id: string; additional_signers: Array<{ signer_id: string; override_policy_ids: string[] }> }>,
@@ -491,5 +506,95 @@ describe('PrivyBrowserClient', () => {
   test('makePrivyClient constructs real js-sdk-core Privy when sdk is not overridden', async () => {
     const client = await Effect.runPromise(makePrivyClient({ appId: 'test-app', clientId: 'test-client' }));
     expect(typeof client.sendCode).toBe('function');
+  });
+
+  test('createEvmWallet is idempotent and serializes concurrent calls', async () => {
+    const rawUserWithEvm: RawPrivyUser = {
+      id: 'did:privy:user-1',
+      linked_accounts: [
+        { type: 'email', address: 'trader@kami.trade' },
+        {
+          type: 'wallet',
+          id: EVM_WALLET_ID,
+          address: EVM_ADDRESS,
+          chain_type: 'ethereum',
+          wallet_client_type: 'privy',
+        },
+      ],
+    };
+    const { sdk, state } = makeFakeSdk({ user: rawUserWithoutWallet });
+    const wallets = makeFakeWalletApi();
+    wallets.setOnCreate(() => {
+      state.user = rawUserWithEvm;
+    });
+    const client = await Effect.runPromise(makePrivyClient({ appId: 'test-app', sdk, walletApi: wallets.walletApi }));
+
+    const [a, b] = await Effect.runPromise(Effect.all([client.createEvmWallet(), client.createEvmWallet()], { concurrency: 'unbounded' }));
+    expect(wallets.calls.create).toEqual([{ chain_type: 'ethereum' }]);
+    expect(evmWalletAccount(a.linkedAccounts)).toEqual(Option.some({ address: EVM_ADDRESS, id: Option.some(EVM_WALLET_ID) }));
+    expect(evmWalletAccount(b.linkedAccounts)).toEqual(Option.some({ address: EVM_ADDRESS, id: Option.some(EVM_WALLET_ID) }));
+
+    // Calling again is a no-op
+    await Effect.runPromise(client.createEvmWallet());
+    expect(wallets.calls.create).toHaveLength(1);
+  });
+
+  test('signEvmMessage and signEvmTypedData mount iframe, normalize EIP712Domain + bigint, and verify 65-byte sig', async () => {
+    const rawUserWithEvm: RawPrivyUser = {
+      id: 'did:privy:user-1',
+      linked_accounts: [
+        {
+          type: 'wallet',
+          id: EVM_WALLET_ID,
+          address: EVM_ADDRESS.toUpperCase().replace('0X', '0x'),
+          chain_type: 'ethereum',
+          wallet_client: 'privy',
+        },
+      ],
+    };
+    const { sdk, state } = makeFakeSdk({ user: rawUserWithEvm });
+    const client = await Effect.runPromise(makePrivyClient({ appId: 'test-app', sdk }));
+
+    const personalSig = await Effect.runPromise(client.signEvmMessage(EVM_ADDRESS, 'hello kami'));
+    expect(personalSig).toBe(EVM_SIGNATURE);
+    expect(state.evmProviderRequests[0]).toEqual({
+      method: 'personal_sign',
+      params: ['hello kami', EVM_ADDRESS.toUpperCase().replace('0X', '0x')],
+    });
+
+    const typedSig = await Effect.runPromise(
+      client.signEvmTypedData(EVM_ADDRESS, {
+        domain: { name: 'HyperliquidSignTransaction', version: '1', chainId: 42161, verifyingContract: '0x0000000000000000000000000000000000000000' },
+        types: {
+          'HyperliquidTransaction:ApproveAgent': [
+            { name: 'hyperliquidChain', type: 'string' },
+            { name: 'nonce', type: 'uint64' },
+          ],
+        },
+        primaryType: 'HyperliquidTransaction:ApproveAgent',
+        message: { hyperliquidChain: 'Mainnet', nonce: 123456789n },
+      }),
+    );
+    expect(typedSig).toBe(EVM_SIGNATURE);
+    const req = state.evmProviderRequests[1];
+    expect(req?.method).toBe('eth_signTypedData_v4');
+    const parsed = JSON.parse(String(req?.params?.[1])) as ReturnType<typeof normalizeEip712TypedData>;
+    expect(parsed.types.EIP712Domain).toEqual([
+      { name: 'name', type: 'string' },
+      { name: 'version', type: 'string' },
+      { name: 'chainId', type: 'uint256' },
+      { name: 'verifyingContract', type: 'address' },
+    ]);
+    expect(parsed.message.nonce).toBe('123456789');
+
+    // Invalid signature length rejected
+    state.evmProviderResult = '0x1234';
+    const bad = await Effect.runPromiseExit(client.signEvmMessage(EVM_ADDRESS, 'bad'));
+    expect(bad._tag === 'Failure' && bad.cause.reasons[0]?._tag === 'Fail' && bad.cause.reasons[0].error.call).toBe('signEvmMessage');
+
+    // Logout tears down the mounted hidden iframe
+    expect(document.querySelectorAll('iframe')).toHaveLength(1);
+    await Effect.runPromise(client.logout());
+    expect(document.querySelectorAll('iframe')).toHaveLength(0);
   });
 });
