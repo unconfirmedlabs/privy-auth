@@ -43,6 +43,7 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "bun test --coverage",
     "pack": "bun run build && mkdir -p dist-pack && bun pm pack --filename dist-pack/unconfirmed-privy-auth.tgz",
